@@ -1,20 +1,32 @@
 /* YuriDB AstrBot Plugin Page Frontend (Zero dependencies) */
 const PLUGIN_PREFIX = "/api/plug/astrbot_plugin_yuridb/";
-const bridge = window.AstrBotPluginPage;
+
+function getBridge() {
+  return window.AstrBotPluginPage || window.AstrBotPluginView || null;
+}
+
+function unwrap(resp) {
+  if (resp && typeof resp === "object" && "data" in resp) {
+    return resp.data;
+  }
+  return resp;
+}
 
 const API = {
   async get(endpoint) {
+    const bridge = getBridge();
     if (bridge && typeof bridge.apiGet === "function") {
-      return bridge.apiGet(endpoint);
+      return unwrap(await bridge.apiGet(endpoint));
     }
     const r = await fetch(PLUGIN_PREFIX + endpoint);
     const j = await r.json();
     if (!r.ok) throw new Error(j.message || r.statusText);
-    return j.data ?? j;
+    return unwrap(j);
   },
   async post(endpoint, data = {}) {
+    const bridge = getBridge();
     if (bridge && typeof bridge.apiPost === "function") {
-      return bridge.apiPost(endpoint, data);
+      return unwrap(await bridge.apiPost(endpoint, data));
     }
     const r = await fetch(PLUGIN_PREFIX + endpoint, {
       method: "POST",
@@ -23,7 +35,7 @@ const API = {
     });
     const j = await r.json();
     if (!r.ok) throw new Error(j.message || r.statusText);
-    return j.data ?? j;
+    return unwrap(j);
   },
 };
 
@@ -402,4 +414,16 @@ async function renderSettings() {
   };
 }
 
-switchTab("overview");
+async function boot() {
+  const bridge = getBridge();
+  if (bridge && typeof bridge.ready === "function") {
+    try {
+      await bridge.ready();
+    } catch (_) {
+      // ignore if ready() is unavailable in standalone preview
+    }
+  }
+  await switchTab("overview");
+}
+
+boot();
