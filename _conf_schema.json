@@ -1,0 +1,75 @@
+{
+  "db": {
+    "description": "数据库配置",
+    "type": "object",
+    "items": {
+      "path": {
+        "description": "yuridb.sqlite 文件路径",
+        "hint": "留空默认读取 <AstrBot data>/plugin_data/astrbot_plugin_yuridb/yuridb.sqlite；也可填写容器内绝对路径",
+        "obvious_hint": true,
+        "type": "string",
+        "default": ""
+      }
+    }
+  },
+  "query": {
+    "description": "查询与展示设置",
+    "type": "object",
+    "items": {
+      "default_limit": {
+        "description": "默认列表展示条数",
+        "hint": "搜索与快捷指令默认返回的作品条数（1~20），群聊建议 5~8 防止刷屏",
+        "type": "int",
+        "default": 8
+      },
+      "default_detail_max_chars": {
+        "description": "详情简介单字段截断长度",
+        "hint": "返回给 LLM 或群聊的单字段最大字数（200~6000）",
+        "type": "int",
+        "default": 1500
+      },
+      "include_non_keep": {
+        "description": "默认包含低纯度/未保留条目",
+        "hint": "关闭时仅查询 YuriDB 的 purity_status='keep' 有效面（强烈建议保持关闭）",
+        "type": "bool",
+        "default": false
+      }
+    }
+  },
+  "strategy": {
+    "description": "AI 搜索策略与工具开关",
+    "type": "object",
+    "items": {
+      "enable_llm_tools": {
+        "description": "启用 LLM Function Calling 工具",
+        "hint": "开启后机器人可在自然语言对话中自动查 YuriDB（修改后需重载插件）",
+        "type": "bool",
+        "default": true
+      },
+      "inject_prompt": {
+        "description": "向系统提示词注入精简检索策略",
+        "hint": "当 AstrBot 未开启 computer_use_runtime 沙箱时，保证模型仍能遵循排雷、简称、模糊寻作与防剧透规范",
+        "type": "bool",
+        "default": true
+      }
+    }
+  },
+  "fuzzy": {
+    "description": "模糊寻作（CF 嵌入模型）",
+    "type": "object",
+    "items": {
+      "enable": {
+        "description": "启用云端 Embedding 模糊向量检索",
+        "hint": "开启后自动复用 AstrBot 已配置的嵌入模型（如 CF @cf/baai/bge-m3）配合本地 float16 向量文件执行混合召回",
+        "type": "bool",
+        "default": true
+      },
+      "embedding_provider_id": {
+        "description": "指定嵌入模型 Provider ID（可选）",
+        "hint": "留空默认使用第一个已启用的嵌入模型（如 openai_embedding）",
+        "type": "string",
+        "default": ""
+      }
+    }
+  }
+}

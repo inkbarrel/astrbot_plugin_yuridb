@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YuriDB 百合知识库管理</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-icon">🌸</span>
+      <div>
+        <div class="brand-title">YuriDB</div>
+        <div class="brand-sub">百合知识库管理台</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <button class="nav-btn active" data-tab="overview">📊 总览与热更新</button>
+      <button class="nav-btn" data-tab="search">🔍 检索与排雷调试</button>
+      <button class="nav-btn" data-tab="aliases">🏷️ 作品简称别名</button>
+      <button class="nav-btn" data-tab="access">🛡️ 群聊白名单</button>
+      <button class="nav-btn" data-tab="custom">✍️ 自定义补录</button>
+      <button class="nav-btn" data-tab="settings">⚙️ 配置与策略</button>
+    </nav>
+  </aside>
+  <main class="main" id="content">
+    <div class="loading">正在连接 AstrBot 面板...</div>
+  </main>
+</div>
+<div id="toast" class="toast"></div>
+<script src="./app.js"></script>
+</body>
+</html>

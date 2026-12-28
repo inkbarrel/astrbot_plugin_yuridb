@@ -1,0 +1,1 @@
+# 本插件运行时仅使用 Python 标准库（sqlite3 / FTS5），无需额外 pip 依赖。

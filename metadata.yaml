@@ -1,0 +1,18 @@
+name: astrbot_plugin_yuridb
+author: Fold
+desc: 百合作品知识库插件（基于 YuriDB SQLite + FTS5 + CF 向量模糊寻作）：支持 LLM 自主查作品、简称映射、排雷筛选、模糊剧情寻作、角色/CV 反查、群白名单与 AstrBot 内置 WebUI。
+version: "0.3.0"
+repo: https://github.com/Akarin-qwq/YuriDB
+display_name: YuriDB 百合作品知识库
+short_desc: 百合作品查询、多维筛选排雷、角色/CV 反查
+astrbot_version: ">=4.13.0"
+support_platforms:
+  - aiocqhttp
+  - telegram
+  - qq_official
+  - wecom
+  - lark
+  - dingtalk
+  - discord
+  - slack
+  - kook

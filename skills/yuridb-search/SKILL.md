@@ -1,0 +1,55 @@
+---
+name: yuridb-search
+description: Use when users ask about a specific Yuri/GL anime, manga, visual novel, light novel, or game, want recommendations with tags or trigger-warning exclusions (排雷), ask for similar works, or look up Yuri characters and voice actors (CV) in YuriDB.
+---
+
+# YuriDB 百合作品知识库检索策略
+
+本技能用于指导 Agent 准确调用 `yuri_*` 工具查询本地只读 YuriDB 数据库，避免编造不存在的作品、评分、角色或结局。
+
+## 一、工具选择路由
+
+1. **询问某部具体作品**（“《xxx》讲什么的 / 有没有雷 / 是不是 BE / 主要角色是谁”）
+   - 直接调用 `yuri_get_work_detail(id_or_title="作品名")`。
+   - 返回 `status="ambiguous"` 时，简明列出候选作品（含媒介与年份）让用户确认，或根据上下文选择最匹配的一项用 `entity_id` 再查。
+   - **防剧透原则**：默认只请求 `sections=["meta", "summary", "tags"]`（或加 `"characters"` 且 `include_spoiler=false`）。只有用户**明确要求剧透或详细剧情梗概**时，才追加 `sections=["enrichments"]` 或设置 `include_spoiler=true`。
+2. **按条件/题材/排雷查找某类作品**（“推几部校园治愈漫画，不要 BE / 不要猎奇”）
+   - 调用 `yuri_search_works(...)`。
+   - 多条件筛选默认 `match_all_tags=true`（同时满足全部标签）。
+   - 如果不确定某个细分题材在库里的规范写法，先调 `yuri_list_tags(prefix=...)` 核对，再执行检索。
+3. **找类似作品**（“看完《xxx》还想看类似的”）
+   - 调用 `yuri_recommend_similar(id_or_title="作品名", same_media_only=...)`，若用户提了避雷词一并传入 `exclude_tags`。
+4. **查角色 / CV / 生日**（“某角色出自哪部 / 某声优配过哪些百合作品 / 某天生日的角色”）
+   - 调用 `yuri_search_characters(...)`。
+5. **模糊剧情/人设片段寻作**（“以前看过一部漫画，两个女生一个是辣妹一个是黑长直，好像再婚变姐妹，叫啥来着？”）
+   - 先提炼掉口语废话，把结构化线索（`media_type` / 年份 / 排雷词）和核心剧情描述传给 `yuri_fuzzy_find(description=...)`。
+   - 结合返回候选的简介、标签与角色名做推理，给出最可能的 1~3 个候选并说明匹配点；若都不确定，反问 1~2 个辨别特征（如媒介、年代、校园/奇幻）再查。
+
+## 二、常见群聊黑话 → 参数映射
+
+| 群友表达 | 映射参数 |
+| :--- | :--- |
+| 动画 / 番剧 | `media_type="anime"` |
+| 漫画 | `media_type="manga"` |
+| Galgame / 视觉小说 / 橘游 | `media_type="vn"` |
+| 轻小说 / 小说 | `media_type="light_novel"` |
+| 国产 / 国 gal | `region="CN"` |
+| 纯百 / 高纯度 | `yuri_confidence=["high"]` |
+| 甜饼 / 轻松 / 日常 | `tags=["日常", "治愈"]` |
+| 不要刀 / 不要 BE / 纯甜 | `exclude_tags=["Bad Ending(s)", "致郁"]` |
+| 常见排雷词 | `exclude_tags` 加入对应规范词：`猎奇`、`扶她`、`性转`、`伪娘`、`后宫`、`乱交`、`NTR`、`性行为描写`、`触手`、`里番`、`拔作`、`Bloody Scenes` |
+| 校园 / 女校 / 魔法少女 / 乐队 / 悬疑 / 科幻 / 奇幻 / 异世界 / 轻百合 | 直接作为 `tags` 规范词传入 |
+
+## 三、0 结果回退策略（关键）
+
+当 `yuri_search_works` 返回 `total == 0` 时，按以下顺序放宽重试（最多重试 1~2 次），并在最终回复里告知用户放宽了哪一项：
+1. 先放宽非核心软约束：`year_min`/`year_max` 或 `min_score`；
+2. 若传了多个 `tags`，将 `match_all_tags` 改为 `false`（从“全部命中”放宽为“任一命中”）；
+3. 若指定了 `yuri_confidence=["high"]`，可放宽为 `["high", "medium"]`；
+4. **硬底线：绝对禁止放宽或删除用户明确指定的 `exclude_tags`（排雷/排除条件）**。若守住排雷条件后依然无结果，如实告知未找到匹配作品。
+
+## 四、群聊回复规范
+
+- 推荐类问题默认展示 **3~5 部**最契合的作品，每部用 1~2 行写出亮点、年份/媒介/评分（10 分制）与核心标签，避免刷屏。
+- 遇到 `spoiler_warnings`（如 `含 Bad Ending(s) 标注`），务必做轻度预警，但**不要剧透具体死亡/分手等情节**。
+- 工具查不到的内容直接说明库内暂未收录，切勿凭记忆瞎编。
