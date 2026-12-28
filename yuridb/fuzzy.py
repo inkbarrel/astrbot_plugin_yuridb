@@ -51,16 +51,16 @@ _STOPWORDS = frozenset({
 })
 
 
-def extract_fuzzy_keywords(text: str, max_terms: int = 12) -> list[str]:
-    """从用户的模糊描述中提取有效检索词（优先 jieba，缺省回退正则切词）。"""
+def extract_fuzzy_keywords(text: str, max_terms: int = 12, *, use_jieba: bool = False) -> list[str]:
+    """从用户的模糊描述中提取有效检索词（默认零启动开销切词，可选 jieba）。"""
     cleaned = (text or "").strip()
     if not cleaned:
         return []
     raw_tokens: list[str] = []
-    if jieba is not None:
+    if use_jieba and jieba is not None:
         raw_tokens = list(jieba.cut_for_search(cleaned))
     else:
-        # 无 jieba 时的轻量回退：按常见虚词/标点切段，对较长中文段补 2 字 bigram
+        # 零冷启动开销：按常见虚词/标点切段，对较长中文段补 2 字 bigram
         chunks = re.split(r"[\s,，。！？!?、;；:：()（）《》「」的和与在是有个部把被给让叫什么怎么好像记得]+", cleaned)
         for ch in chunks:
             if not ch:
@@ -341,6 +341,45 @@ def _keyword_fuzzy_recall(
     return {eid: (sc, matched_kw.get(eid, [])) for eid, sc in ranked}
 
 
+def _score_keywords_on_candidates(
+    conn: sqlite3.Connection,
+    candidate_eids: list[str],
+    keywords: list[str],
+) -> dict[str, tuple[float, list[str]]]:
+    """仅对向量召回的少量候选实体做内存关键词加权（< 5ms，零全表扫描）。"""
+    if not candidate_eids or not keywords:
+        return {}
+    ph = ",".join("?" * len(candidate_eids))
+    text_by_ent: dict[str, str] = {}
+    for r in conn.execute(
+        f"SELECT entity_id, primary_title, title_zh, title_orig, brief_summary "
+        f"FROM entities WHERE entity_id IN ({ph})",
+        candidate_eids,
+    ).fetchall():
+        eid = str(r["entity_id"])
+        text_by_ent[eid] = " ".join(
+            str(r[k] or "") for k in ("primary_title", "title_zh", "title_orig", "brief_summary")
+        ).lower()
+
+    for r in conn.execute(
+        f"SELECT w.entity_id, t.normalized_tag FROM work_tags t "
+        f"JOIN works w ON w.id = t.work_id WHERE w.entity_id IN ({ph})",
+        candidate_eids,
+    ).fetchall():
+        eid = str(r["entity_id"])
+        text_by_ent[eid] = text_by_ent.get(eid, "") + " " + str(r["normalized_tag"]).lower()
+
+    out: dict[str, tuple[float, list[str]]] = {}
+    for eid in candidate_eids:
+        hay = text_by_ent.get(eid, "")
+        if not hay:
+            continue
+        matched = [kw for kw in keywords if kw.lower() in hay]
+        if matched:
+            out[eid] = (float(len(matched)), matched)
+    return out
+
+
 def fuzzy_find_works(
     conn: sqlite3.Connection,
     *,
@@ -375,10 +414,15 @@ def fuzzy_find_works(
 
     vec_hits: list[tuple[str, float]] = []
     if vector_index is not None and query_vector:
-        vec_hits = vector_index.search_vector(query_vector, allowed_entity_ids=allowed, top_k=25)
+        vec_hits = vector_index.search_vector(query_vector, allowed_entity_ids=allowed, top_k=40)
 
-    keywords = extract_fuzzy_keywords(cleaned, max_terms=10)
-    kw_map = _keyword_fuzzy_recall(conn, keywords, allowed, top_k=25)
+    keywords = extract_fuzzy_keywords(cleaned, max_terms=10, use_jieba=False)
+    if vec_hits:
+        # 树莓派轻量化路径：向量已召回 Top 40，仅在候选子集内做轻量关键词匹配，避免全表 LIKE 扫描
+        cand_eids = [eid for eid, _ in vec_hits]
+        kw_map = _score_keywords_on_candidates(conn, cand_eids, keywords)
+    else:
+        kw_map = _keyword_fuzzy_recall(conn, keywords, allowed, top_k=25)
     kw_ranked = sorted(kw_map.items(), key=lambda kv: (-kv[1][0], kv[0]))
 
     # RRF 融合（向量路权重 1.4，关键词路权重 1.0）
