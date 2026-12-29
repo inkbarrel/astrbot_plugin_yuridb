@@ -33,6 +33,12 @@
         "hint": "关闭时仅查询 YuriDB 的 purity_status='keep' 有效面（强烈建议保持关闭）",
         "type": "bool",
         "default": false
+      },
+      "filter_extreme_nsfw": {
+        "description": "默认过滤极端重口 R18 标签",
+        "hint": "开启时列表筛选默认排除触手/猎奇重口/非自愿等极端 R18 杂质（用户显式搜索相关词时不拦截）",
+        "type": "bool",
+        "default": true
       }
     }
   },
@@ -45,6 +51,12 @@
         "hint": "开启后机器人可在自然语言对话中自动查 YuriDB（修改后需重载插件）",
         "type": "bool",
         "default": true
+      },
+      "expose_fuzzy_tool": {
+        "description": "向 LLM 暴露本地模糊寻作工具 (yuri_fuzzy_find)",
+        "hint": "推荐关闭：模糊剧情寻作交给 Tavily 等联网搜索准确率高得多，避免本地短简介向量误导模型（关闭后仍可手动用 /yuri 模糊 与 WebUI）",
+        "type": "bool",
+        "default": false
       },
       "inject_prompt": {
         "description": "向系统提示词注入精简检索策略",

@@ -372,6 +372,7 @@ class YuriToolDispatcher:
         default_limit = clamp_int(self._cfg("query.default_limit", 8), 8, 1, 20)
         default_max_chars = clamp_int(self._cfg("query.default_detail_max_chars", 1500), 1500, 200, 6000)
         include_non_keep = _coerce_bool(self._cfg("query.include_non_keep", False), False)
+        filter_extreme_nsfw = _coerce_bool(self._cfg("query.filter_extreme_nsfw", True), True)
 
         if tool_name == "yuri_search_works":
             return self._db.run_read(
@@ -390,6 +391,7 @@ class YuriToolDispatcher:
                     sort_by=str(kwargs.get("sort_by") or "relevance"),
                     limit=_coerce_opt_int(kwargs.get("limit")) or default_limit,
                     include_non_keep=include_non_keep,
+                    filter_extreme_nsfw=filter_extreme_nsfw,
                     store=self._store,
                 )
             )

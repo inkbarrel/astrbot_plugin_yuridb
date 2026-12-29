@@ -173,3 +173,56 @@ def test_list_tags_recommend_similar_and_stats(db_manager: YuriDBManager, sample
     assert stats["counts"]["works"] >= 12
     assert stats["counts"]["keep_works"] < stats["counts"]["works"]
     assert stats["file_size_mb"] is not None
+
+
+def test_score_sort_dampens_low_vote_noise():
+    from yuridb.query import _score_sort_value
+
+    # 未开播/极少票的 9.0 分（votes=3）应低于真实高票佳作 8.5 分（votes=2000）
+    low_vote_9 = _score_sort_value(9.0, votes=3, popularity=3)
+    real_hit_85 = _score_sort_value(8.5, votes=2000, popularity=2000)
+    assert low_vote_9 < real_hit_85
+
+    # 正常高口碑小众作（votes=60, score=8.8）仍可高于 8.5 分热门作
+    niche_gem_88 = _score_sort_value(8.8, votes=60, popularity=60)
+    assert niche_gem_88 > real_hit_85
+
+
+def test_default_extreme_nsfw_filter(tmp_path):
+    from yuridb.builder import build_sqlite_database
+
+    db_path = tmp_path / "nsfw_test.sqlite"
+    works = [
+        {
+            "id": "vndb:v1",
+            "source": "vndb",
+            "media_type": "vn",
+            "title": "正常校园百合",
+            "year": 2023,
+            "score": 7.8,
+            "votes": 100,
+            "yuri_confidence": "high",
+            "purity_status": "keep",
+            "tags": ["校园", "百合"],
+        },
+        {
+            "id": "vndb:v2",
+            "source": "vndb",
+            "media_type": "vn",
+            "title": "重口触手测试作",
+            "year": 2023,
+            "score": 8.0,
+            "votes": 100,
+            "yuri_confidence": "high",
+            "purity_status": "keep",
+            "tags": ["校园", "Protagonist with Tentacles"],
+        },
+    ]
+    build_sqlite_database(db_path, entities=[], works=works)
+    mgr = YuriDBManager(db_path)
+    ok, msg = mgr.reload()
+    assert ok, msg
+    res_filtered = mgr.run_read(lambda c: search_works(c, tags=["校园"], sort_by="score"))
+    assert [it["title"] for it in res_filtered["items"]] == ["正常校园百合"]
+    res_raw = mgr.run_read(lambda c: search_works(c, tags=["校园"], sort_by="score", filter_extreme_nsfw=False))
+    assert len(res_raw["items"]) == 2

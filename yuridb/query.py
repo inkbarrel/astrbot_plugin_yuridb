@@ -36,6 +36,19 @@ GENERIC_SIMILARITY_TAGS = frozenset({"百合", "Yuri", "GL"})
 
 SPOILER_ENDING_HINTS = ("Bad Ending", "Tragic", "Bittersweet", "BE")
 
+# 默认过滤的极端重口/非正常群聊推荐向 R18 标签（仅在列表检索且用户未主动提及时生效）
+DEFAULT_EXTREME_EXCLUDE_TAGS: tuple[str, ...] = (
+    "Protagonist with Tentacles",
+    "Tentacles",
+    "Bestiality",
+    "Scat",
+    "Necrophilia",
+    "Guro",
+    "Snuff",
+    "Rape",
+    "Non-consensual Sexual Content",
+)
+
 
 def score_to_10(score: Any) -> float | None:
     """将库内跨源评分统一折算为 10 分制（AniList/部分源为 0~100，Bangumi/VNDB 为 0~10）。"""
@@ -63,6 +76,19 @@ def _bayesian_rank_score(score: Any, votes: Any, popularity: Any) -> float:
     prior_n = 30.0
     prior_mean = 6.5
     return (n * s10 + prior_n * prior_mean) / (n + prior_n)
+
+
+def _score_sort_value(score: Any, votes: Any, popularity: Any) -> float:
+    """用于 sort_by='score' 的加权评分：压制未播出/极少人投票的高分噪点，同时保留高口碑小众佳作。"""
+    s10 = score_to_10(score)
+    if s10 is None:
+        return -1.0
+    n = int(votes or 0) or int(popularity or 0)
+    if n <= 0:
+        return s10 * 0.72
+    if n < 15:
+        return (n * s10 + 30.0 * 6.5) / (n + 30.0)
+    return (n * s10 + 8.0 * 6.8) / (n + 8.0)
 
 
 def _truncate(text: str | None, max_chars: int) -> tuple[str | None, bool]:
@@ -325,6 +351,7 @@ def search_works(
     limit: int = 8,
     offset: int = 0,
     include_non_keep: bool = False,
+    filter_extreme_nsfw: bool = True,
     store: YuriStateStore | None = None,
 ) -> dict[str, Any]:
     """多维筛选 + FTS5 检索作品，支持跨源评分归一、简称展开、自定义补充条目与实体级排雷。"""
@@ -392,6 +419,11 @@ def search_works(
 
     # 排除标签（实体级严格排雷：任一同实体源标了雷点即整实体排除）
     clean_excludes = [str(t).strip() for t in (exclude_tags or []) if str(t or "").strip()]
+    if filter_extreme_nsfw and not (query or "").strip():
+        asked_lower = {t.lower() for t in clean_tags}
+        for ext_tag in DEFAULT_EXTREME_EXCLUDE_TAGS:
+            if ext_tag.lower() not in asked_lower and ext_tag not in clean_excludes:
+                clean_excludes.append(ext_tag)
     for rt in clean_excludes:
         res = _build_tag_match_clause(rt, entity_scope=True)
         if res:
@@ -448,13 +480,14 @@ def search_works(
     def _row_sort_tuple(row: sqlite3.Row) -> tuple[Any, ...]:
         s10 = score_to_10(row["score"]) or -1.0
         bayes = _bayesian_rank_score(row["score"], row["votes"], row["popularity"])
+        weighted_score = _score_sort_value(row["score"], row["votes"], row["popularity"])
         pop = int(row["popularity"] or 0)
         votes = int(row["votes"] or 0)
         yr = int(row["year"] or 0)
         src_prio = SOURCE_PRIORITY.get(str(row["source"] or ""), 99)
         tier = tier_map.get(int(row["rowid"]), 99)
         if sort_key == "score":
-            return (-s10, -votes, -yr, src_prio, str(row["id"]))
+            return (-weighted_score, -s10, -votes, -yr, src_prio, str(row["id"]))
         if sort_key == "popularity":
             return (-pop, -votes, -s10, src_prio, str(row["id"]))
         if sort_key == "year":

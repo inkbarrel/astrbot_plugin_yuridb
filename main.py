@@ -225,9 +225,15 @@ class AstrBotPlugin(Star):
         return list(vec) if vec else None
 
     def _register_llm_tools(self) -> None:
+        expose_fuzzy = bool(cfg_get(self.config, "strategy.expose_fuzzy_tool", False))
+        specs = [
+            spec
+            for spec in TOOL_SPECS
+            if expose_fuzzy or spec["name"] != "yuri_fuzzy_find"
+        ]
         tools = [
             _build_function_tool(spec, self.dispatcher, self._is_event_allowed)
-            for spec in TOOL_SPECS
+            for spec in specs
         ]
         self.context.add_llm_tools(*tools)
         self._registered_tool_names = [t.name for t in tools]

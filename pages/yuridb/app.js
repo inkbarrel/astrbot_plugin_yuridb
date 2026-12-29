@@ -372,11 +372,13 @@ async function renderSettings() {
         <label>默认条数：</label><input id="cfg-lim" type="number" value="${s.query.default_limit}" style="width:80px">
         <label>简介截断字数：</label><input id="cfg-mc" type="number" value="${s.query.default_detail_max_chars}" style="width:100px">
         <label><input type="checkbox" id="cfg-nk" ${s.query.include_non_keep ? "checked" : ""}> 包含非 keep 条目</label>
+        <label><input type="checkbox" id="cfg-nsfw" ${s.query.filter_extreme_nsfw !== false ? "checked" : ""}> 过滤极端重口 R18</label>
       </div>
       <div class="row">
         <label><input type="checkbox" id="cfg-tools" ${s.strategy.enable_llm_tools ? "checked" : ""}> 启用 LLM 工具</label>
+        <label><input type="checkbox" id="cfg-expose-fz" ${s.strategy.expose_fuzzy_tool ? "checked" : ""}> 向 LLM 暴露本地模糊寻作(建议关闭，改走联网)</label>
         <label><input type="checkbox" id="cfg-inj" ${s.strategy.inject_prompt ? "checked" : ""}> 注入精简检索策略</label>
-        <label><input type="checkbox" id="cfg-fz" ${s.fuzzy.enable ? "checked" : ""}> 启用模糊寻作</label>
+        <label><input type="checkbox" id="cfg-fz" ${s.fuzzy.enable ? "checked" : ""}> 启用手动模糊向量</label>
       </div>
       <div class="row">
         <label>Embedding Provider ID(留空自动选第一个)：</label>
@@ -399,9 +401,11 @@ async function renderSettings() {
         default_limit: Number(document.getElementById("cfg-lim").value),
         default_detail_max_chars: Number(document.getElementById("cfg-mc").value),
         include_non_keep: document.getElementById("cfg-nk").checked,
+        filter_extreme_nsfw: document.getElementById("cfg-nsfw").checked,
       },
       strategy: {
         enable_llm_tools: document.getElementById("cfg-tools").checked,
+        expose_fuzzy_tool: document.getElementById("cfg-expose-fz").checked,
         inject_prompt: document.getElementById("cfg-inj").checked,
         custom_prompt: document.getElementById("cfg-prompt").value,
       },

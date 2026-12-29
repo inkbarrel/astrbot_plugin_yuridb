@@ -125,9 +125,11 @@ class YuriWebService:
                     cfg_get(self.config, "query.default_detail_max_chars", 1500), 1500, 200, 6000
                 ),
                 "include_non_keep": bool(cfg_get(self.config, "query.include_non_keep", False)),
+                "filter_extreme_nsfw": bool(cfg_get(self.config, "query.filter_extreme_nsfw", True)),
             },
             "strategy": {
                 "enable_llm_tools": bool(cfg_get(self.config, "strategy.enable_llm_tools", True)),
+                "expose_fuzzy_tool": bool(cfg_get(self.config, "strategy.expose_fuzzy_tool", False)),
                 "inject_prompt": bool(cfg_get(self.config, "strategy.inject_prompt", True)),
                 "custom_prompt": self.store.get_strategy_override(),
                 "default_prompt": COMPACT_SEARCH_STRATEGY,
@@ -161,10 +163,14 @@ class YuriWebService:
                 )
             if "include_non_keep" in q:
                 _set_nested("query", "include_non_keep", bool(q["include_non_keep"]))
+            if "filter_extreme_nsfw" in q:
+                _set_nested("query", "filter_extreme_nsfw", bool(q["filter_extreme_nsfw"]))
         if isinstance(payload.get("strategy"), dict):
             st = payload["strategy"]
             if "enable_llm_tools" in st:
                 _set_nested("strategy", "enable_llm_tools", bool(st["enable_llm_tools"]))
+            if "expose_fuzzy_tool" in st:
+                _set_nested("strategy", "expose_fuzzy_tool", bool(st["expose_fuzzy_tool"]))
             if "inject_prompt" in st:
                 _set_nested("strategy", "inject_prompt", bool(st["inject_prompt"]))
             if "custom_prompt" in st:
@@ -259,6 +265,7 @@ class YuriWebService:
                     min_score=float(payload["min_score"]) if payload.get("min_score") else None,
                     sort_by=str(payload.get("sort_by") or "relevance"),
                     limit=clamp_int(payload.get("limit", 8), 8, 1, 20),
+                    filter_extreme_nsfw=bool(cfg_get(self.config, "query.filter_extreme_nsfw", True)),
                     store=self.store,
                 ),
             )

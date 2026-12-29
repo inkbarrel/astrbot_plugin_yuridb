@@ -9,21 +9,22 @@ description: Use when users ask about a specific Yuri/GL anime, manga, visual no
 
 ## 一、工具选择路由
 
-1. **询问某部具体作品**（“《xxx》讲什么的 / 有没有雷 / 是不是 BE / 主要角色是谁”）
-   - 直接调用 `yuri_get_work_detail(id_or_title="作品名")`。
+1. **询问某部具体作品或社区简称**（“《xxx》讲什么的 / 评价一下周次 / 魔裁有没有雷 / 是不是 BE”）
+   - 先调用 `yuri_get_work_detail(id_or_title="作品名")`，遇到不认识的 2~4 字疑似二次元简称也先查证，不要直接回答不知道。
+   - 若库内未收录或用户想了解最新口碑/连载动态，再调 1 次联网搜索补充。
    - 返回 `status="ambiguous"` 时，简明列出候选作品（含媒介与年份）让用户确认，或根据上下文选择最匹配的一项用 `entity_id` 再查。
    - **防剧透原则**：默认只请求 `sections=["meta", "summary", "tags"]`（或加 `"characters"` 且 `include_spoiler=false`）。只有用户**明确要求剧透或详细剧情梗概**时，才追加 `sections=["enrichments"]` 或设置 `include_spoiler=true`。
 2. **按条件/题材/排雷查找某类作品**（“推几部校园治愈漫画，不要 BE / 不要猎奇”）
-   - 调用 `yuri_search_works(...)`。
+   - 调用 `yuri_search_works(...)`（推荐纯百作品时建议传 `yuri_confidence=["high"]`）。
    - 多条件筛选默认 `match_all_tags=true`（同时满足全部标签）。
    - 如果不确定某个细分题材在库里的规范写法，先调 `yuri_list_tags(prefix=...)` 核对，再执行检索。
 3. **找类似作品**（“看完《xxx》还想看类似的”）
    - 调用 `yuri_recommend_similar(id_or_title="作品名", same_media_only=...)`，若用户提了避雷词一并传入 `exclude_tags`。
 4. **查角色 / CV / 生日**（“某角色出自哪部 / 某声优配过哪些百合作品 / 某天生日的角色”）
-   - 调用 `yuri_search_characters(...)`。
-5. **模糊剧情/人设片段寻作**（“以前看过一部漫画，两个女生一个是辣妹一个是黑长直，好像再婚变姐妹，叫啥来着？”）
-   - 先提炼掉口语废话，把结构化线索（`media_type` / 年份 / 排雷词）和核心剧情描述传给 `yuri_fuzzy_find(description=...)`。
-   - 结合返回候选的简介、标签与角色名做推理，给出最可能的 1~3 个候选并说明匹配点；若都不确定，反问 1~2 个辨别特征（如媒介、年代、校园/奇幻）再查。
+   - 调用 `yuri_search_characters(...)`（注意部分角色库为日文/英文原名，中文搜不到时可改用日文或罗马音）。
+5. **模糊剧情/名场面寻作、冷门日文新作**
+   - 优先直接使用联网搜索（如 `web_search_tavily`，可搭配日文关键词）；找到具体作品名后再可选调用 1 次 `yuri_get_work_detail` 补齐评分与排雷预警。
+   - **防死循环预算**：单轮问答中本地库 + 联网搜索合计最多调用 3~4 次，仍未命中时如实说明并向用户反问 1~2 个辨别特征，切勿反复刷标签或误调不相关下载器工具。
 
 ## 二、常见群聊黑话 → 参数映射
 
