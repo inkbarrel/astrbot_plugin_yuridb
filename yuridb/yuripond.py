@@ -378,6 +378,16 @@ def build_yuripond_sqlite(
             tag_rows: list[tuple[str, str, str]] = []
             fts_tags: list[str] = []
             fts_chars_cvs: list[str] = []
+            # 将完整标题与按 '|' 拆分后的中/英子标题归一化入索引，支持“中文名|English”精准跨库对齐
+            norm_title_segs = {normalize_match_title(title)}
+            if "|" in title:
+                for seg in title.split("|"):
+                    ns = normalize_match_title(seg)
+                    if ns:
+                        norm_title_segs.add(ns)
+            for ns in norm_title_segs:
+                if ns:
+                    tag_rows.append((gid, "title_norm", ns))
             for dim in MULTI_VALUE_DIMS:
                 vals = g.get(dim)
                 if not isinstance(vals, list):
@@ -883,8 +893,15 @@ def find_yuripond_for_titles(
     conn: sqlite3.Connection,
     titles: list[str | None],
 ) -> dict[str, Any] | None:
-    """根据作品中/日/英文标题列表精确匹配 YuriPond 精标排雷卡片（宁缺毋滥）。"""
-    norms = list(dict.fromkeys(normalize_match_title(t) for t in titles if normalize_match_title(t)))
+    """根据作品中/日/英文标题列表精确匹配 YuriPond 精标排雷卡片（支持“中文|English”双语分段）。"""
+    norms: list[str] = []
+    for raw_t in titles:
+        if not raw_t:
+            continue
+        for seg in (str(raw_t), *str(raw_t).split("|")):
+            nt = normalize_match_title(seg)
+            if nt and nt not in norms:
+                norms.append(nt)
     if not norms:
         return None
     ph = ",".join("?" * len(norms))
@@ -892,6 +909,17 @@ def find_yuripond_for_titles(
         f"SELECT * FROM yp_games WHERE norm_title IN ({ph}) ORDER BY rating_rank DESC LIMIT 1",
         norms,
     ).fetchone()
+    if row is None:
+        row = conn.execute(
+            f"""
+            SELECT g.* FROM yp_games g
+            JOIN yp_tags t ON t.game_id = g.id
+            WHERE t.dim = 'title_norm' AND t.val IN ({ph})
+            ORDER BY g.rating_rank DESC
+            LIMIT 1
+            """,
+            norms,
+        ).fetchone()
     if row is None:
         return None
     raw = safe_json_loads(row["raw_json"], {})

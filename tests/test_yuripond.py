@@ -27,7 +27,7 @@ from yuridb.yuripond import (
 SAMPLE_GAMES = [
     {
         "id": "101",
-        "n": "屋上的百合灵",
+        "n": "屋上的百合灵|Kindred Spirits on the Roof",
         "t": "2026-12-30",
         "rd": "2012-03-30",
         "pl": "在女子学园屋顶发生的甜蜜百合恋爱物语。",
@@ -160,7 +160,7 @@ def test_yuripond_strict_filters_and_exclusions(yuripond_manager: YuriPondManage
     )
     titles = [it["title"] for it in res_no_ai["items"]]
     assert "含AI与争议排雷样本" not in titles
-    assert "屋上的百合灵" in titles
+    assert any(t.startswith("屋上的百合灵") for t in titles)
     assert "国产免费纯百测试作" in titles
 
     # 3) 中配 + 全配音筛选
