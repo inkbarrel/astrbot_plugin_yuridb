@@ -69,7 +69,7 @@ def test_formatters_output(db_manager: YuriDBManager, sample_db_path: Path):
 @pytest.mark.asyncio
 async def test_tool_dispatcher_and_coercion(db_manager: YuriDBManager):
     dispatcher = YuriToolDispatcher(db_manager)
-    assert len(TOOL_SPECS) == 6
+    assert len(TOOL_SPECS) == 7
 
     # 模型把数组误传为逗号字符串时应自动容错
     raw = await dispatcher.execute(

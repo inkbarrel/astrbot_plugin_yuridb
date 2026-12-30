@@ -48,6 +48,7 @@ from yuridb.formatter import (
     format_db_stats,
     format_work_detail,
     format_work_list,
+    format_yuripond_list,
     parse_find_command_args,
 )
 from yuridb.fuzzy import FuzzyVectorIndex, fuzzy_find_works
@@ -67,6 +68,14 @@ from yuridb.tools_spec import (
     resolve_db_path,
 )
 from yuridb.web_api import YuriWebService, register_web_routes
+from yuridb.yuripond import (
+    YuriPondManager,
+    YuriPondNotReadyError,
+    filter_yuripond_games,
+    get_yuripond_stats,
+    parse_yuripond_command_args,
+    sync_yuripond_online,
+)
 
 _BIRTHDAY_RE = re.compile(r"^(?:\d{1,4}-)?\d{1,2}-\d{1,2}$")
 
@@ -130,6 +139,7 @@ class AstrBotPlugin(Star):
         db_path = resolve_db_path(config, data_dir)
 
         self.db = YuriDBManager(db_path)
+        self.yuripond = YuriPondManager(data_dir / "yuripond.sqlite")
         self.store = YuriStateStore(data_dir)
         self.vector_index = FuzzyVectorIndex(data_dir)
 
@@ -139,12 +149,24 @@ class AstrBotPlugin(Star):
             store=self.store,
             vector_index=self.vector_index,
             embed_fn=self._embed_query,
+            yuripond=self.yuripond,
         )
 
         if self.db.load():
             logger.info(f"yuridb: 已加载数据库 {self.db.db_path}")
         else:
             logger.warning(f"yuridb: 数据库暂未就绪 — {self.db.last_error}")
+
+        if self.yuripond.load():
+            yp_st = self.yuripond.run_read(
+                lambda c: get_yuripond_stats(c, self.yuripond.db_path, self.yuripond.file_size_bytes)
+            )
+            logger.info(
+                f"yuridb: 已加载 YuriPond 百合池 {yp_st['counts']['games']} 部精标游戏 "
+                f"({yp_st['file_size_mb']} MB, source={yp_st['source']})"
+            )
+        else:
+            logger.info("yuridb: 未检测到 yuripond.sqlite，可在 WebUI 或使用 /yuri 同步百合池 一键拉取")
 
         if self.vector_index.load():
             st = self.vector_index.status()
@@ -165,6 +187,7 @@ class AstrBotPlugin(Star):
             save_config_cb=self._save_plugin_config,
             embed_fn=self._embed_query,
             embedding_info_fn=self._get_embedding_info,
+            yuripond=self.yuripond,
         )
         try:
             register_web_routes(self.context, self.web_service, logger)
@@ -285,6 +308,7 @@ class AstrBotPlugin(Star):
                     store=self.store,
                 ),
             )
+            res = await asyncio.to_thread(self.dispatcher.enrich_detail_with_yuripond, res, target)
             yield event.plain_result(format_work_detail(res))
         except DatabaseNotReadyError as exc:
             yield event.plain_result(str(exc))
@@ -415,6 +439,55 @@ class AstrBotPlugin(Star):
             logger.error(f"yuridb similar error: {exc}")
             yield event.plain_result(f"推荐失败：{exc}")
 
+    @yuri.command("游")
+    async def cmd_yuripond(self, event: AstrMessageEvent, text: GreedyStr = ""):
+        """YuriPond 百合池 29 维度人工精标排雷筛选。用法：/yuri 游 全女 官中 免费 好评如潮 -AI -NTR"""
+        if not self._is_event_allowed(event, channel="command"):
+            return
+        raw = str(text or "").strip()
+        if not raw:
+            yield event.plain_result(
+                "用法：/yuri 游 <条件...>\n"
+                "示例：/yuri 游 全女 官中 免费 好评如潮 -AI -NTR\n"
+                "支持：全女/主全女、真百/轻百、官中/无官中、国产/海外、免费、"
+                "好评如潮/特别好评、全配音/中配/日配、无争议、-AI、-NTR、-扶她 等"
+            )
+            return
+        parsed = parse_yuripond_command_args(raw)
+        limit = clamp_int(cfg_get(self.config, "query.default_limit", 6), 6, 1, 15)
+        try:
+            res = await asyncio.to_thread(
+                self.yuripond.run_read,
+                lambda conn: filter_yuripond_games(
+                    conn,
+                    **parsed,
+                    limit=limit,
+                    store=self.store,
+                ),
+            )
+            yield event.plain_result(format_yuripond_list(res, header=f"百合池：{raw}"))
+        except YuriPondNotReadyError as exc:
+            yield event.plain_result(str(exc))
+        except Exception as exc:
+            logger.error(f"yuridb yuripond error: {exc}")
+            yield event.plain_result(f"百合池筛选失败：{exc}")
+
+    @yuri.command("同步百合池")
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    async def cmd_sync_yuripond(self, event: AstrMessageEvent):
+        """管理员：从 yuripond.com 一键在线同步最新 29 维度精标百合游戏库并热重载。"""
+        yield event.plain_result("正在从 yuripond.com 同步最新精标数据（约 640 KB），请稍候...")
+        try:
+            stats = await asyncio.to_thread(sync_yuripond_online, self.yuripond.db_path)
+            ok, msg = await asyncio.to_thread(self.yuripond.reload)
+            yield event.plain_result(
+                f"{'✅ ' if ok else '❌ '}同步完成（耗时 {stats['elapsed_ms']} ms）：{msg}\n"
+                f"含角色标签 {stats['characters']} 条 · CV 标签 {stats['cvs']} 条 · 体积 {stats['size_mb']} MB"
+            )
+        except Exception as exc:
+            logger.error(f"yuridb sync yuripond error: {exc}")
+            yield event.plain_result(f"同步 YuriPond 失败：{exc}")
+
     @yuri.command("角色")
     async def cmd_character(self, event: AstrMessageEvent, text: GreedyStr = ""):
         """按角色名、声优（CV）或生日（MM-DD）检索角色。用法：/yuri 角色 <名字|CV|MM-DD>"""
@@ -438,6 +511,9 @@ class AstrBotPlugin(Star):
                     self.db.run_read,
                     lambda conn: search_characters(conn, query=raw, limit=10),
                 )
+                res = await asyncio.to_thread(
+                    self.dispatcher.merge_yuripond_characters, res, query=raw, limit=10
+                )
             yield event.plain_result(format_character_list(res, query_label=raw))
         except DatabaseNotReadyError as exc:
             yield event.plain_result(str(exc))
@@ -447,20 +523,32 @@ class AstrBotPlugin(Star):
 
     @yuri.command("状态")
     async def cmd_status(self, event: AstrMessageEvent):
-        """查看 YuriDB 数据库、模糊向量与白名单状态。"""
+        """查看 YuriDB 主库、YuriPond 百合池排雷库与白名单状态。"""
         try:
             stats = await asyncio.to_thread(
                 self.db.run_read,
                 lambda conn: get_db_stats(conn, self.db.db_path, self.db.file_size_bytes),
             )
+            yp_str = "未同步（可用 /yuri 同步百合池 一键拉取）"
+            if self.yuripond.is_ready:
+                yp_st = await asyncio.to_thread(
+                    self.yuripond.run_read,
+                    lambda c: get_yuripond_stats(c, self.yuripond.db_path, self.yuripond.file_size_bytes),
+                )
+                yp_str = (
+                    f"已就绪 {yp_st['counts']['games']} 部精标游戏"
+                    f"（全女 {yp_st['counts']['all_female']} / 官中 {yp_st['counts']['has_chinese']} / "
+                    f"国产 {yp_st['counts']['domestic']}，{yp_st['file_size_mb']} MB）"
+                )
             vec = self.vector_index.status()
             acc = self.store.get_access_config()
             vec_str = (
                 f"已就绪 {vec['count']}×{vec['dim']} ({vec['file_size_mb']} MB)"
                 if vec["ready"]
-                else "未加载（关键词降级）"
+                else "未加载"
             )
             extra = (
+                f"\n百合池排雷库：{yp_str}"
                 f"\n模糊向量：{vec_str}"
                 f"\n简称词典：{len(self.store.get_effective_aliases())} 条"
                 f" · 自定义补录：{len(self.store.list_custom_works())} 条 · 群控模式：{acc['mode']}"
@@ -475,12 +563,13 @@ class AstrBotPlugin(Star):
     @yuri.command("重载")
     @filter.permission_type(filter.PermissionType.ADMIN)
     async def cmd_reload(self, event: AstrMessageEvent):
-        """管理员：重新加载本地 yuridb.sqlite、模糊向量索引与简称/白名单配置。"""
+        """管理员：重新加载本地 yuridb.sqlite、yuripond.sqlite、模糊向量与配置。"""
         data_dir = Path(get_astrbot_data_path()) / "plugin_data" / "astrbot_plugin_yuridb"
         self.db.set_path(resolve_db_path(self.config, data_dir))
         res = await asyncio.to_thread(self.web_service.reload_all)
         lines = [
             f"主库：{'✅ ' if res['db_ok'] else '❌ '}{res['db_message']}",
+            f"百合池：{'✅ ' if res['yuripond_ok'] else '⚠️ '}{res['yuripond_message']}",
             f"向量：{'✅ ' if res['vector_ok'] else '⚠️ '}{res['vector_message']}",
             "简称 / 白名单 / 补录配置已重新加载。",
         ]
@@ -490,21 +579,23 @@ class AstrBotPlugin(Star):
     async def cmd_help(self, event: AstrMessageEvent):
         """显示 YuriDB 百合知识库指令说明。"""
         text = (
-            "🌸【YuriDB 百合知识库 v0.3】使用说明\n"
+            "🌸【YuriDB + YuriPond 百合知识库 v0.4】使用说明\n"
             "\n"
             "【免 Token 快捷指令】\n"
-            "/yuri 查 <作品名|简称|ID> — 查详情与排雷预警（支持 周次/恋人不行/魔裁/小蓝鸟 等）\n"
-            "/yuri 找 <条件...> — 多维筛选/排雷找作品\n"
+            "/yuri 查 <作品名|简称|ID> — 查详情与人工精标排雷预警（支持 周次/恋人不行/魔裁/小蓝鸟 等）\n"
+            "/yuri 游 <条件...> — 百合池 29 维度人工精标排雷找游戏/VN\n"
+            "   例：/yuri 游 全女 官中 免费 好评如潮 -AI -NTR\n"
+            "/yuri 找 <条件...> — 跨媒介多维筛选/排雷找作品\n"
             "   例：/yuri 找 漫画 校园 治愈 -BE -猎奇 2020+ 8分+\n"
-            "/yuri 模糊 <剧情或人设描述> — 凭模糊记忆反查作品名\n"
             "/yuri 相似 <作品名|简称|ID> — 找标签风格相近的作品\n"
-            "/yuri 角色 <角色名|CV|MM-DD> — 查角色、声优或同日生日\n"
-            "/yuri 状态 — 查看主库、模糊向量与白名单状态\n"
-            "/yuri 重载 — 热重载主库与向量索引（管理员）\n"
+            "/yuri 角色 <角色名|CV|MM-DD> — 查角色、声优或同日生日（含百合池中/日CV）\n"
+            "/yuri 状态 — 查看主库、百合池排雷库与白名单状态\n"
+            "/yuri 同步百合池 — 一键从 yuripond.com 在线同步最新精标数据（管理员）\n"
+            "/yuri 重载 — 热重载全部本地库与配置（管理员）\n"
             "\n"
             "【自然语言 & WebUI】\n"
-            "直接和机器人聊百合作品、排雷推荐或模糊剧情寻作即可自动触发工具；\n"
-            "可在 AstrBot 后台进入 YuriDB 管理页维护简称、群白名单、自定义补录与热更新。"
+            "直接和机器人聊百合作品、精准排雷推荐或模糊剧情寻作即可自动协同联网/本地工具；\n"
+            "可在 AstrBot 后台进入 YuriDB 管理页一键同步百合池、维护简称与群白名单。"
         )
         yield event.plain_result(text)
 

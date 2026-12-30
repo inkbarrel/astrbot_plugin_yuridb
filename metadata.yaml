@@ -1,7 +1,7 @@
 name: astrbot_plugin_yuridb
 author: inkbarrel
-desc: 百合作品知识库插件（基于 YuriDB SQLite + FTS5 + CF 向量模糊寻作）：支持 LLM 自主查作品、简称映射、排雷筛选、模糊剧情寻作、角色/CV 反查、群白名单与 AstrBot 内置 WebUI。
-version: "0.3.0"
+desc: 百合作品知识库插件（YuriDB + YuriPond 29维人工精标排雷库 + 联网协同策略）：支持 LLM 精准查作品/简称/严格排雷、角色与中/日CV反查、群白名单与 AstrBot 内置 WebUI。
+version: "0.4.0"
 repo: https://github.com/inkbarrel/astrbot_plugin_yuridb
 display_name: YuriDB 百合作品知识库
 short_desc: 百合作品查询、多维筛选排雷、角色/CV 反查

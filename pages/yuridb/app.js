@@ -81,43 +81,63 @@ async function switchTab(tab) {
 async function renderOverview() {
   const st = await API.get("status");
   const c = st.db?.counts || {};
+  const yp = st.yuripond || {};
+  const ypc = yp.counts || {};
   const vec = st.vector || {};
   const emb = st.embedding_provider || {};
   const media = st.db?.by_media_type || {};
 
   content.innerHTML = `
-    <div class="h1">📊 数据库与向量索引总览</div>
+    <div class="h1">📊 数据库与百合池排雷库总览</div>
     <div class="grid">
-      <div class="card"><div class="stat-label">主库状态</div><div class="stat-val">${st.db_ready ? "✅ 就绪" : "❌ 未就绪"}</div><div class="muted">${st.db?.file_size_mb ?? "-"} MB</div></div>
-      <div class="card"><div class="stat-label">有效作品 / 实体</div><div class="stat-val">${c.keep_works ?? 0} / ${c.keep_entities ?? 0}</div><div class="muted">总计 ${c.works ?? 0} 条</div></div>
-      <div class="card"><div class="stat-label">角色档案</div><div class="stat-val">${c.characters ?? 0}</div><div class="muted">含 CV / 生日</div></div>
-      <div class="card"><div class="stat-label">模糊向量索引</div><div class="stat-val">${vec.ready ? "✅ 就绪" : "⚠️ 仅关键词"}</div><div class="muted">${vec.ready ? `${vec.count}×${vec.dim} (${vec.file_size_mb} MB)` : (vec.last_error || "未上传")}</div></div>
+      <div class="card"><div class="stat-label">YuriDB 主库</div><div class="stat-val">${st.db_ready ? "✅ 就绪" : "❌ 未就绪"}</div><div class="muted">${c.keep_works ?? 0} 作品 · ${st.db?.file_size_mb ?? "-"} MB</div></div>
+      <div class="card"><div class="stat-label">🪷 百合池排雷库 (YuriPond)</div><div class="stat-val">${yp.ready ? `✅ ${ypc.games ?? 0} 部` : "⚠️ 未同步"}</div><div class="muted">${yp.ready ? `全女 ${ypc.all_female} · 官中 ${ypc.has_chinese} · 国产 ${ypc.domestic} (${yp.file_size_mb} MB)` : "点击下方按钮 1 秒同步"}</div></div>
+      <div class="card"><div class="stat-label">角色 / CV 档案</div><div class="stat-val">${(c.characters ?? 0) + (ypc.unique_characters ?? 0)}</div><div class="muted">主库 ${c.characters ?? 0} · 百合池 ${ypc.unique_characters ?? 0} 角色 / ${ypc.unique_cvs ?? 0} CV</div></div>
+      <div class="card"><div class="stat-label">简称与群控</div><div class="stat-val">${st.aliases_count} 简称</div><div class="muted">补录 ${st.custom_works_count} 条 · 白名单模式：${esc(st.access?.mode || "all")}</div></div>
     </div>
     <div class="card">
       <div class="row" style="justify-content:space-between">
         <div>
-          <b>嵌入模型：</b>${esc(emb.id || "未检测到")} ${emb.model ? `<code>${esc(emb.model)}</code>` : ""}<br>
-          <span class="muted">简称词典 ${st.aliases_count} 条 · 自定义补录 ${st.custom_works_count} 条 · 白名单模式：${esc(st.access?.mode || "all")}</span>
+          <b>🪷 YuriPond 百合池人工精标排雷库（29 维度）：</b>${yp.ready ? `版本 <code>${esc(yp.source || "-")}</code> · 同步于 ${esc(yp.synced_at || "-")}` : "尚未同步"}<br>
+          <span class="muted">向量索引：${vec.ready ? `${vec.count}×${vec.dim} (${vec.file_size_mb} MB)` : "未加载"} · 嵌入模型：${esc(emb.id || "无")}</span>
         </div>
-        <button class="btn btn-primary" id="btn-reload">🔄 一键热重载</button>
+        <div class="row">
+          <button class="btn btn-primary" id="btn-sync-yp">🪷 一键同步百合池官网</button>
+          <button class="btn" id="btn-reload">🔄 热重载</button>
+        </div>
       </div>
       <div style="margin-top:10px">
         ${Object.entries(media).map(([k, v]) => `<span class="badge">${esc(k)}: ${v}</span>`).join("")}
       </div>
     </div>
     <div class="card">
-      <b>📤 网页上传更新（支持 yuridb.sqlite.gz / yuridb.sqlite / embeddings_fp16.npy / embeddings_meta.json）</b>
+      <b>📤 网页上传更新（支持 yuridb.sqlite.gz / yuridb.sqlite / yuripond.sqlite / embeddings_fp16.npy）</b>
       <div class="row" style="margin-top:10px">
         <input type="file" id="upload-file" accept=".sqlite,.gz,.npy,.json">
         <button class="btn btn-primary" id="btn-upload">上传并热重载</button>
       </div>
-      <div class="muted" id="upload-msg">建议优先上传 gzip 压缩后的 yuridb.sqlite.gz（约 10 MB），上传后会自动校验并原子替换。</div>
+      <div class="muted" id="upload-msg">百合池支持上方一键在线同步；主库建议上传 gzip 压缩后的 yuridb.sqlite.gz（约 10 MB）。</div>
     </div>
   `;
 
+  document.getElementById("btn-sync-yp").onclick = async () => {
+    const btn = document.getElementById("btn-sync-yp");
+    btn.disabled = true;
+    btn.textContent = "⏳ 同步中...";
+    try {
+      const r = await API.post("sync-yuripond");
+      toast(`✅ ${r.message} (${r.stats?.elapsed_ms ?? 0} ms)`);
+      renderOverview();
+    } catch (e) {
+      toast(`同步失败：${e.message}`);
+      btn.disabled = false;
+      btn.textContent = "🪷 一键同步百合池官网";
+    }
+  };
+
   document.getElementById("btn-reload").onclick = async () => {
     const r = await API.post("reload");
-    toast(`DB: ${r.db_message} | 向量: ${r.vector_message}`);
+    toast(`DB: ${r.db_message} | 百合池: ${r.yuripond_message}`);
     renderOverview();
   };
 
@@ -142,16 +162,17 @@ async function renderOverview() {
 
 async function renderSearch() {
   content.innerHTML = `
-    <div class="h1">🔍 检索、排雷与模糊寻作调试台</div>
+    <div class="h1">🔍 检索、百合池精标排雷与调试台</div>
     <div class="card">
       <div class="row">
         <select id="s-mode">
-          <option value="works">作品多维筛选</option>
-          <option value="fuzzy">模糊剧情寻作 (v0.3)</option>
-          <option value="detail">单作品详情(含简称)</option>
-          <option value="characters">角色 / CV / 生日</option>
+          <option value="yuripond">🪷 百合池精标排雷 (YuriPond 29维)</option>
+          <option value="works">📚 YuriDB 跨媒介多维筛选</option>
+          <option value="detail">📖 单作品详情(含简称+排雷卡)</option>
+          <option value="characters">👤 角色 / CV / 生日</option>
+          <option value="fuzzy">🧪 本地向量模糊寻作(手动调试)</option>
         </select>
-        <input id="s-query" placeholder="输入作品名/简称/模糊剧情/角色名" style="flex:1;min-width:220px">
+        <input id="s-query" placeholder="输入作品名/简称/角色/CV/关键词" style="flex:1;min-width:220px">
         <select id="s-media">
           <option value="">全部媒介</option>
           <option value="anime">动画</option>
@@ -161,9 +182,23 @@ async function renderSearch() {
           <option value="game">游戏</option>
         </select>
       </div>
+      <div class="row" id="yp-opts">
+        <label><input type="checkbox" id="yp-fem"> 仅全女</label>
+        <label><input type="checkbox" id="yp-cn"> 仅官中</label>
+        <label><input type="checkbox" id="yp-dom"> 仅国产</label>
+        <label><input type="checkbox" id="yp-free"> 仅免费</label>
+        <label><input type="checkbox" id="yp-noctr" checked> 排除争议设定</label>
+        <label><input type="checkbox" id="yp-noai" checked> 排除AI绘画/配音</label>
+        <select id="yp-nat">
+          <option value="">百合性质(不限)</option>
+          <option value="爱情">真百(爱情)</option>
+          <option value="情感羁绊">轻百(情感羁绊)</option>
+          <option value="友情类互动">友情类互动</option>
+        </select>
+      </div>
       <div class="row">
-        <input id="s-tags" placeholder="包含标签(逗号分隔，如 校园,治愈)" style="flex:1">
-        <input id="s-excl" placeholder="排雷标签(逗号分隔，如 BE,猎奇)" style="flex:1">
+        <input id="s-tags" placeholder="包含标签(逗号分隔，如 校园,悬疑)" style="flex:1">
+        <input id="s-excl" placeholder="排雷标签(逗号分隔，如 BE,NTR,后宫,扶她)" style="flex:1">
         <input id="s-year" type="number" placeholder="年份>=" style="width:100px">
         <input id="s-score" type="number" step="0.1" placeholder="评分>=" style="width:90px">
         <button class="btn btn-primary" id="btn-run-search">检索</button>
@@ -172,10 +207,17 @@ async function renderSearch() {
     <div id="search-out"></div>
   `;
 
+  const modeSel = document.getElementById("s-mode");
+  const ypOpts = document.getElementById("yp-opts");
+  const toggleYp = () => { ypOpts.style.display = modeSel.value === "yuripond" ? "flex" : "none"; };
+  modeSel.onchange = toggleYp;
+  toggleYp();
+
   document.getElementById("btn-run-search").onclick = async () => {
     const splitCsv = (v) => v.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean);
+    const mode = modeSel.value;
     const payload = {
-      mode: document.getElementById("s-mode").value,
+      mode,
       query: document.getElementById("s-query").value.trim(),
       media_type: document.getElementById("s-media").value || null,
       tags: splitCsv(document.getElementById("s-tags").value),
@@ -183,15 +225,29 @@ async function renderSearch() {
       year_min: document.getElementById("s-year").value || null,
       min_score: document.getElementById("s-score").value || null,
     };
+    if (mode === "yuripond") {
+      if (document.getElementById("yp-fem").checked) payload.female_ratio = ["全女"];
+      if (document.getElementById("yp-cn").checked) payload.has_chinese = true;
+      if (document.getElementById("yp-dom").checked) payload.region = "国产";
+      if (document.getElementById("yp-free").checked) payload.free_only = true;
+      payload.exclude_controversial = document.getElementById("yp-noctr").checked;
+      payload.exclude_ai = document.getElementById("yp-noai").checked;
+      const nat = document.getElementById("yp-nat").value;
+      if (nat) payload.yuri_nature = nat;
+    }
     const out = document.getElementById("search-out");
     out.innerHTML = `<div class="muted">查询中...</div>`;
-    const r = await API.post("search", payload);
-    out.innerHTML = `
-      <div class="card">
-        <div class="muted" style="margin-bottom:8px">模式：${esc(r.mode)} · 耗时：<b>${r.elapsed_ms} ms</b></div>
-        <pre>${esc(JSON.stringify(r.result, null, 2))}</pre>
-      </div>
-    `;
+    try {
+      const r = await API.post("search", payload);
+      out.innerHTML = `
+        <div class="card">
+          <div class="muted" style="margin-bottom:8px">模式：${esc(r.mode)} · 耗时：<b>${r.elapsed_ms} ms</b></div>
+          <pre>${esc(JSON.stringify(r.result, null, 2))}</pre>
+        </div>
+      `;
+    } catch (e) {
+      out.innerHTML = `<div class="card"><b>查询失败：</b>${esc(e.message)}</div>`;
+    }
   };
 }
 

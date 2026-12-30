@@ -19,6 +19,13 @@ from yuridb.query import (
     search_works,
 )
 from yuridb.store import YuriStateStore
+from yuridb.yuripond import (
+    YuriPondManager,
+    YuriPondNotReadyError,
+    filter_yuripond_games,
+    find_yuripond_for_titles,
+    search_yuripond_characters,
+)
 
 
 def _coerce_str_list(val: Any) -> list[str] | None:
@@ -300,6 +307,116 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "yuri_filter_yuripond",
+        "description": (
+            "在 YuriPond（百合池）人工精标 29 维度百合游戏/VN 库中精确筛选或严格排雷。"
+            "支持按女性含量（全女/主要角色全女）、百合性质（爱情/情感羁绊/友情）、官中、国产/海外、"
+            "Steam好评等级、免费、配音语言/密度、玩法/元素标签筛选，并支持严格排除争议设定"
+            "（扶她/跨性别/有毒关系/ABO）、AI绘画/AI配音及敏感关系（NTR/后宫/三角/骨科等）。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "可选：游戏名、制作组、角色或 CV 关键词。",
+                },
+                "yuri_nature": {
+                    "type": "string",
+                    "enum": ["爱情", "情感羁绊", "友情类互动"],
+                    "description": "可选：百合性质（真百选 '爱情'，轻百选 '情感羁绊'）。",
+                },
+                "female_ratio": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["全女", "主要角色全女", "非全女"]},
+                    "description": "可选：女性含量，如只要全女传 ['全女']，接受无男主传 ['全女','主要角色全女']。",
+                },
+                "has_chinese": {
+                    "type": "boolean",
+                    "description": "可选：是否要求有官方中文（true=有官中，false=无官中）。",
+                },
+                "region": {
+                    "type": "string",
+                    "enum": ["国产", "海外"],
+                    "description": "可选：属地分类（国产 / 海外）。",
+                },
+                "category": {
+                    "type": "string",
+                    "description": "可选：游戏类别（如 视觉小说 / 角色扮演 / AVG / 互动小说 / 动作 / 类肉鸽）。",
+                },
+                "platform": {
+                    "type": "string",
+                    "description": "可选：发售平台（如 Steam / Switch / itch / DLsite）。",
+                },
+                "release_status": {
+                    "type": "string",
+                    "enum": ["已发售", "完成Demo", "完成商品页"],
+                    "description": "可选：发售阶段，默认不限；只要能立刻玩的传 '已发售'。",
+                },
+                "rating": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选：评价等级（如 ['好评如潮','特别好评'] 或 '好评以上'）。",
+                },
+                "free_only": {
+                    "type": "boolean",
+                    "description": "可选：是否仅筛选免费游戏，默认 false。",
+                },
+                "voice_lang": {
+                    "type": "string",
+                    "description": "可选：配音语言（普通话配音/中配、日文配音/日配、英语配音）。",
+                },
+                "voice_density": {
+                    "type": "string",
+                    "description": "可选：配音密度（全配音、主要角色配音、无配音）。",
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选：包含的元素/关系/玩法标签（如 ['悬疑','校园'] 或 ['幼驯染']）。",
+                },
+                "exclude_tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "可选：严格排除的雷点标签"
+                        "（如 ['NTR','后宫','三角关系','扶她','AI绘画','AI配音','心理恐怖','骨科']）。"
+                    ),
+                },
+                "exclude_controversial": {
+                    "type": "boolean",
+                    "description": "可选：一键排除所有标注争议设定（扶她/跨性别/有毒关系/ABO）的游戏。",
+                },
+                "exclude_ai": {
+                    "type": "boolean",
+                    "description": "可选：一键排除使用 AI 绘画或 AI 配音的游戏。",
+                },
+                "match_all_tags": {
+                    "type": "boolean",
+                    "description": "可选：多 tags 时是否全部命中，默认 true。",
+                },
+                "year_min": {
+                    "type": "integer",
+                    "description": "可选：最早发售年份（含）。",
+                },
+                "year_max": {
+                    "type": "integer",
+                    "description": "可选：最晚发售年份（含）。",
+                },
+                "sort_by": {
+                    "type": "string",
+                    "enum": ["rating", "year", "updated", "relevance"],
+                    "description": "可选：排序方式，默认 rating（按好评等级优先）。",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "可选：返回条数（1~20，默认 8）。",
+                },
+            },
+            "required": [],
+        },
+    },
+    {
         "name": "yuri_list_tags",
         "description": (
             "按频次列出 YuriDB 库内合法的规范化标签词表（general/ending/plot），"
@@ -329,7 +446,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
 
 
 class YuriToolDispatcher:
-    """将 6 个 LLM 工具调用路由到 YuriDBManager / FuzzyVectorIndex，并在独立线程中执行只读查询。"""
+    """将 LLM 工具调用路由到 YuriDB / YuriPond / FuzzyVectorIndex，并在独立线程执行只读查询。"""
 
     def __init__(
         self,
@@ -339,12 +456,14 @@ class YuriToolDispatcher:
         store: YuriStateStore | None = None,
         vector_index: FuzzyVectorIndex | None = None,
         embed_fn: Callable[[str], Awaitable[list[float] | None]] | None = None,
+        yuripond: YuriPondManager | None = None,
     ) -> None:
         self._db = db
         self._cfg = config_getter or (lambda key, default=None: default)
         self._store = store
         self._vector_index = vector_index
         self._embed_fn = embed_fn
+        self._yuripond = yuripond
 
     async def execute(self, tool_name: str, **kwargs: Any) -> str:
         try:
@@ -358,10 +477,124 @@ class YuriToolDispatcher:
                         query_vector = None
             result = await asyncio.to_thread(self._execute_sync, tool_name, kwargs, query_vector)
             return _dump_json(result)
-        except DatabaseNotReadyError as exc:
+        except (DatabaseNotReadyError, YuriPondNotReadyError) as exc:
             return _dump_json({"error": str(exc)})
         except Exception as exc:
             return _dump_json({"error": f"YuriDB 查询异常：{exc}"})
+
+    def enrich_detail_with_yuripond(self, detail: dict[str, Any], raw_query: str) -> dict[str, Any]:
+        """将 YuriPond 人工精标排雷卡片自动融合进作品详情；若主库未命中则回退查 YuriPond。"""
+        if self._yuripond is None or not self._yuripond.is_ready:
+            return detail
+        status = detail.get("status")
+        if status == "ok":
+            meta = detail.get("meta") or {}
+            titles = [
+                meta.get("primary_title"),
+                meta.get("title_zh"),
+                meta.get("title_orig"),
+                meta.get("title_en"),
+                raw_query,
+            ]
+            try:
+                yp_card = self._yuripond.run_read(lambda c: find_yuripond_for_titles(c, titles))
+            except Exception:
+                yp_card = None
+            if yp_card:
+                detail["yuripond_profile"] = yp_card
+                warns = list(detail.get("spoiler_warnings") or [])
+                for w in yp_card.get("warnings") or []:
+                    if w not in warns:
+                        warns.append(w)
+                detail["spoiler_warnings"] = warns
+            return detail
+
+        if status == "not_found" and raw_query.strip():
+            resolved_title = (
+                self._store.resolve_title_alias(raw_query.strip())
+                if self._store is not None
+                else raw_query.strip()
+            )
+            try:
+                yp_card = self._yuripond.run_read(
+                    lambda c: find_yuripond_for_titles(c, [resolved_title, raw_query])
+                )
+                if yp_card is None:
+                    yp_search = self._yuripond.run_read(
+                        lambda c: filter_yuripond_games(
+                            c, query=resolved_title, sort_by="relevance", limit=3, store=self._store
+                        )
+                    )
+                    items = yp_search.get("items") or []
+                    if len(items) == 1:
+                        yp_card = items[0]
+            except Exception:
+                yp_card = None
+            if yp_card:
+                return {
+                    "status": "ok",
+                    "resolved": {
+                        "input": raw_query,
+                        "entity_id": None,
+                        "primary_id": f"yuripond:{yp_card['yuripond_id']}",
+                        "members": [{"id": f"yuripond:{yp_card['yuripond_id']}", "source": "yuripond"}],
+                    },
+                    "meta": {
+                        "primary_title": yp_card["title"],
+                        "title_zh": yp_card["title"],
+                        "media_type": "vn",
+                        "region": "CN" if yp_card.get("region") == "国产" else None,
+                        "year": yp_card.get("year"),
+                        "score": None,
+                        "yuri_confidence": "high" if yp_card.get("yuri_nature") == "爱情" else "medium",
+                        "sources": ["yuripond"],
+                        "urls": [yp_card["url"]],
+                    },
+                    "summary": yp_card.get("plot"),
+                    "tags": {
+                        "general": list(yp_card.get("elements") or []),
+                        "ending": list(yp_card.get("ending_structure") or []),
+                        "plot": list(yp_card.get("relationships") or []),
+                    },
+                    "spoiler_warnings": list(yp_card.get("warnings") or []),
+                    "yuripond_profile": yp_card,
+                }
+        return detail
+
+    def merge_yuripond_characters(
+        self,
+        result: dict[str, Any],
+        *,
+        query: str | None = None,
+        cv: str | None = None,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        """在角色/CV 查询结果中合并 YuriPond 的中文角色与中/日 CV 记录。"""
+        if self._yuripond is None or not self._yuripond.is_ready:
+            return result
+        if result.get("error") or (not query and not cv):
+            return result
+        try:
+            yp_items = self._yuripond.run_read(
+                lambda c: search_yuripond_characters(c, query=query, cv=cv, limit=limit)
+            )
+        except Exception:
+            return result
+        if not yp_items:
+            return result
+        existing = list(result.get("items") or [])
+        seen = {(str(it.get("name") or "").lower(), str(it.get("work_title") or "").lower()) for it in existing}
+        added = 0
+        for it in yp_items:
+            key = (str(it.get("name") or "").lower(), str(it.get("work_title") or "").lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            existing.append(it)
+            added += 1
+        result["items"] = existing[:limit]
+        result["total"] = int(result.get("total", 0)) + added
+        return result
 
     def _execute_sync(
         self,
@@ -400,13 +633,52 @@ class YuriToolDispatcher:
             target = str(kwargs.get("id_or_title") or kwargs.get("id") or "").strip()
             if not target:
                 return {"error": "缺少必填参数 id_or_title"}
-            return self._db.run_read(
+            detail = self._db.run_read(
                 lambda conn: get_work_detail(
                     conn,
                     target,
                     sections=_coerce_str_list(kwargs.get("sections")),
                     max_chars=default_max_chars,
                     include_spoiler=_coerce_bool(kwargs.get("include_spoiler"), False),
+                    store=self._store,
+                )
+            )
+            return self.enrich_detail_with_yuripond(detail, target)
+
+        if tool_name == "yuri_filter_yuripond":
+            if self._yuripond is None or not self._yuripond.is_ready:
+                return {"error": "YuriPond 百合池排雷库尚未同步，请在 WebUI 或通过 /yuri 同步百合池 拉取"}
+            has_cn_raw = kwargs.get("has_chinese")
+            has_cn: bool | str | None = None
+            if has_cn_raw is not None and has_cn_raw != "":
+                if not isinstance(has_cn_raw, str) or has_cn_raw.lower() in {"true", "false", "1", "0"}:
+                    has_cn = _coerce_bool(has_cn_raw, True)
+                else:
+                    has_cn = has_cn_raw
+            return self._yuripond.run_read(
+                lambda conn: filter_yuripond_games(
+                    conn,
+                    query=kwargs.get("query"),
+                    yuri_nature=kwargs.get("yuri_nature"),
+                    female_ratio=_coerce_str_list(kwargs.get("female_ratio")),
+                    has_chinese=has_cn,
+                    region=kwargs.get("region"),
+                    category=kwargs.get("category"),
+                    platform=kwargs.get("platform"),
+                    release_status=kwargs.get("release_status"),
+                    rating=_coerce_str_list(kwargs.get("rating")),
+                    free_only=_coerce_bool(kwargs.get("free_only"), False),
+                    voice_lang=kwargs.get("voice_lang"),
+                    voice_density=kwargs.get("voice_density"),
+                    tags=_coerce_str_list(kwargs.get("tags")),
+                    exclude_tags=_coerce_str_list(kwargs.get("exclude_tags")),
+                    match_all_tags=_coerce_bool(kwargs.get("match_all_tags"), True),
+                    exclude_controversial=_coerce_bool(kwargs.get("exclude_controversial"), False),
+                    exclude_ai=_coerce_bool(kwargs.get("exclude_ai"), False),
+                    year_min=_coerce_opt_int(kwargs.get("year_min")),
+                    year_max=_coerce_opt_int(kwargs.get("year_max")),
+                    sort_by=str(kwargs.get("sort_by") or "rating"),
+                    limit=_coerce_opt_int(kwargs.get("limit")) or default_limit,
                     store=self._store,
                 )
             )
@@ -446,7 +718,8 @@ class YuriToolDispatcher:
             )
 
         if tool_name == "yuri_search_characters":
-            return self._db.run_read(
+            lim = _coerce_opt_int(kwargs.get("limit")) or 10
+            res = self._db.run_read(
                 lambda conn: search_characters(
                     conn,
                     query=kwargs.get("query"),
@@ -455,9 +728,14 @@ class YuriToolDispatcher:
                     explicitness=kwargs.get("explicitness"),
                     mutuality=kwargs.get("mutuality"),
                     birthday=kwargs.get("birthday"),
-                    limit=_coerce_opt_int(kwargs.get("limit")) or 10,
+                    limit=lim,
                 )
             )
+            if not any(kwargs.get(k) for k in ("birthday", "explicitness", "mutuality", "role")):
+                res = self.merge_yuripond_characters(
+                    res, query=kwargs.get("query"), cv=kwargs.get("cv"), limit=lim
+                )
+            return res
 
         if tool_name == "yuri_list_tags":
             return self._db.run_read(

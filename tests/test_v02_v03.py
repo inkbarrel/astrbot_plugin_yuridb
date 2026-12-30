@@ -159,7 +159,7 @@ def test_fuzzy_search_keyword_and_vector_mmap(db_manager: YuriDBManager, tmp_pat
 
 @pytest.mark.asyncio
 async def test_web_service_and_6_tools(db_manager: YuriDBManager, sample_db_path: Path, tmp_path: Path):
-    assert len(TOOL_SPECS) == 6
+    assert len(TOOL_SPECS) == 7
     store = YuriStateStore(tmp_path)
     vec_idx = FuzzyVectorIndex(tmp_path)
     cfg: dict = {}

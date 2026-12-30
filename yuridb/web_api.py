@@ -27,6 +27,15 @@ from yuridb.query import (
 )
 from yuridb.store import YuriStateStore
 from yuridb.strategy import COMPACT_SEARCH_STRATEGY
+from yuridb.yuripond import (
+    YuriPondManager,
+    YuriPondNotReadyError,
+    filter_yuripond_games,
+    find_yuripond_for_titles,
+    get_yuripond_stats,
+    search_yuripond_characters,
+    sync_yuripond_online,
+)
 
 PLUGIN_NAME = "astrbot_plugin_yuridb"
 MAX_UPLOAD_BYTES = 120 * 1024 * 1024  # 120 MB 上限，保护树莓派内存与 SD 卡
@@ -45,6 +54,7 @@ class YuriWebService:
         save_config_cb: Callable[[], None] | None = None,
         embed_fn: Callable[[str], Awaitable[list[float] | None]] | None = None,
         embedding_info_fn: Callable[[], dict[str, Any]] | None = None,
+        yuripond: YuriPondManager | None = None,
     ) -> None:
         self.db = db
         self.store = store
@@ -53,6 +63,7 @@ class YuriWebService:
         self._save_config_cb = save_config_cb
         self._embed_fn = embed_fn
         self._embedding_info_fn = embedding_info_fn
+        self.yuripond = yuripond
 
     def get_status(self) -> dict[str, Any]:
         db_stats: dict[str, Any] | None = None
@@ -64,11 +75,24 @@ class YuriWebService:
         except Exception as exc:
             db_error = str(exc)
 
+        yp_stats: dict[str, Any] = {"ready": False, "last_error": None}
+        if self.yuripond is not None:
+            if self.yuripond.is_ready:
+                try:
+                    yp_stats = self.yuripond.run_read(
+                        lambda c: get_yuripond_stats(c, self.yuripond.db_path, self.yuripond.file_size_bytes)
+                    )
+                except Exception as exc:
+                    yp_stats = {"ready": False, "last_error": str(exc)}
+            else:
+                yp_stats = {"ready": False, "last_error": self.yuripond.last_error}
+
         return {
             "plugin": PLUGIN_NAME,
             "db_ready": self.db.is_ready,
             "db_error": db_error or self.db.last_error,
             "db": db_stats,
+            "yuripond": yp_stats,
             "vector": self.vector_index.status(),
             "embedding_provider": self._embedding_info_fn() if self._embedding_info_fn else None,
             "aliases_count": len(self.store.get_effective_aliases()),
@@ -223,6 +247,33 @@ class YuriWebService:
                     limit=clamp_int(payload.get("limit", 8), 8, 1, 15),
                 ),
             )
+        elif mode == "yuripond":
+            if self.yuripond is None or not self.yuripond.is_ready:
+                raise YuriPondNotReadyError("YuriPond 百合池排雷库尚未同步，请先点击总览页「一键同步百合池官网」")
+            res = await asyncio.to_thread(
+                self.yuripond.run_read,
+                lambda conn: filter_yuripond_games(
+                    conn,
+                    query=str(payload.get("query") or "").strip() or None,
+                    yuri_nature=payload.get("yuri_nature") or None,
+                    female_ratio=payload.get("female_ratio") or None,
+                    has_chinese=payload.get("has_chinese") if payload.get("has_chinese") not in (None, "") else None,
+                    region=payload.get("region") or None,
+                    category=payload.get("category") or None,
+                    platform=payload.get("platform") or None,
+                    release_status=payload.get("release_status") or None,
+                    rating=payload.get("rating") or None,
+                    free_only=bool(payload.get("free_only", False)),
+                    tags=payload.get("tags") or None,
+                    exclude_tags=payload.get("exclude_tags") or None,
+                    exclude_controversial=bool(payload.get("exclude_controversial", False)),
+                    exclude_ai=bool(payload.get("exclude_ai", False)),
+                    year_min=int(payload["year_min"]) if payload.get("year_min") else None,
+                    sort_by=str(payload.get("sort_by") or "rating"),
+                    limit=clamp_int(payload.get("limit", 10), 10, 1, 20),
+                    store=self.store,
+                ),
+            )
         elif mode == "detail":
             target = str(payload.get("query") or "").strip()
             res = await asyncio.to_thread(
@@ -235,6 +286,20 @@ class YuriWebService:
                     store=self.store,
                 ),
             )
+            if self.yuripond is not None and self.yuripond.is_ready and res.get("status") == "ok":
+                meta = res.get("meta") or {}
+                titles = [
+                    meta.get("primary_title"),
+                    meta.get("title_zh"),
+                    meta.get("title_orig"),
+                    meta.get("title_en"),
+                    target,
+                ]
+                yp_card = await asyncio.to_thread(
+                    self.yuripond.run_read, lambda c: find_yuripond_for_titles(c, titles)
+                )
+                if yp_card:
+                    res["yuripond_profile"] = yp_card
         elif mode == "characters":
             q = str(payload.get("query") or "").strip() or None
             cv = str(payload.get("cv") or "").strip() or None
@@ -249,6 +314,23 @@ class YuriWebService:
                     limit=clamp_int(payload.get("limit", 10), 10, 1, 30),
                 ),
             )
+            if self.yuripond is not None and self.yuripond.is_ready and not bday and (q or cv):
+                lim = clamp_int(payload.get("limit", 10), 10, 1, 30)
+                yp_chars = await asyncio.to_thread(
+                    self.yuripond.run_read, lambda c: search_yuripond_characters(c, query=q, cv=cv, limit=lim)
+                )
+                if yp_chars:
+                    items = list(res.get("items") or [])
+                    seen = {(str(i.get("name") or "").lower(), str(i.get("work_title") or "").lower()) for i in items}
+                    added = 0
+                    for yc in yp_chars:
+                        k = (str(yc.get("name") or "").lower(), str(yc.get("work_title") or "").lower())
+                        if k not in seen:
+                            seen.add(k)
+                            items.append(yc)
+                            added += 1
+                    res["items"] = items[:lim]
+                    res["total"] = int(res.get("total", 0)) + added
         else:
             res = await asyncio.to_thread(
                 self.db.run_read,
@@ -277,12 +359,24 @@ class YuriWebService:
         self.store.reload()
         ok_db, msg_db = self.db.reload()
         ok_vec, msg_vec = self.vector_index.reload()
+        ok_yp, msg_yp = (
+            self.yuripond.reload() if self.yuripond is not None else (False, "未启用 YuriPond 模块")
+        )
         return {
             "db_ok": ok_db,
             "db_message": msg_db,
+            "yuripond_ok": ok_yp,
+            "yuripond_message": msg_yp,
             "vector_ok": ok_vec,
             "vector_message": msg_vec,
         }
+
+    def sync_yuripond(self) -> dict[str, Any]:
+        if self.yuripond is None:
+            raise ValueError("YuriPond 管理器未初始化")
+        stats = sync_yuripond_online(self.yuripond.db_path)
+        ok, msg = self.yuripond.reload()
+        return {"ok": ok, "message": msg, "stats": stats}
 
     def upload_artifact(self, payload: dict[str, Any]) -> dict[str, Any]:
         """接收前端 base64 上传的数据库(.sqlite/.sqlite.gz)或向量文件(.npy/.json)并原子替换。"""
@@ -296,7 +390,8 @@ class YuriWebService:
 
         data_dir = self.store.data_dir
         if filename.endswith(".sqlite.gz") or filename.endswith(".sqlite"):
-            target = self.db.db_path
+            is_yp = "yuripond" in filename.lower()
+            target = (self.yuripond.db_path if is_yp and self.yuripond is not None else self.db.db_path)
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_suffix(".sqlite.upload.tmp")
             try:
@@ -306,6 +401,11 @@ class YuriWebService:
             finally:
                 if tmp.exists():
                     tmp.unlink(missing_ok=True)
+            if is_yp and self.yuripond is not None:
+                ok, msg = self.yuripond.reload(target)
+                if not ok:
+                    raise ValueError(f"上传的 YuriPond SQLite 校验失败：{msg}")
+                return {"kind": "yuripond_sqlite", "ok": True, "message": msg}
             ok, msg = self.db.reload(target)
             if not ok:
                 raise ValueError(f"上传的 SQLite 校验失败：{msg}")
@@ -346,7 +446,7 @@ def register_web_routes(context: Any, service: YuriWebService, logger: Any) -> b
         async def _handler(*_args: Any, **_kwargs: Any):
             try:
                 return await fn()
-            except DatabaseNotReadyError as exc:
+            except (DatabaseNotReadyError, YuriPondNotReadyError) as exc:
                 return error_response(str(exc), status_code=503)
             except ValueError as exc:
                 return error_response(str(exc), status_code=400)
@@ -437,6 +537,11 @@ def register_web_routes(context: Any, service: YuriWebService, logger: Any) -> b
     @_reg_helper("POST", "/reload", _reg)
     async def api_reload():
         data = await asyncio.to_thread(service.reload_all)
+        return json_response(data)
+
+    @_reg_helper("POST", "/sync-yuripond", _reg)
+    async def api_sync_yuripond():
+        data = await asyncio.to_thread(service.sync_yuripond)
         return json_response(data)
 
     @_reg_helper("POST", "/upload-db", _reg)

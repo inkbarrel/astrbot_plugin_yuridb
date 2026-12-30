@@ -153,6 +153,39 @@ def format_work_list(result: dict[str, Any], header: str = "检索结果") -> st
     return "\n".join(lines)
 
 
+def format_yuripond_list(result: dict[str, Any], header: str = "百合池精标筛选") -> str:
+    """格式化 `/yuri 游` 的 YuriPond 精标排雷卡片列表。"""
+    items = result.get("items") or []
+    total = int(result.get("total", len(items)))
+    if not items:
+        return f"未在 YuriPond 百合池找到符合条件的百合游戏（{header}）。\n提示：可适当减少筛选条件重试。"
+
+    lines = [f"🪷 {header}（共命中 {total} 部，展示前 {len(items)} 部）"]
+    for idx, it in enumerate(items, 1):
+        title = it.get("title") or it.get("yuripond_id")
+        bits = [
+            x
+            for x in (
+                it.get("female_ratio"),
+                it.get("yuri_nature"),
+                "官中" if it.get("has_chinese") == "有" else "无官中",
+                it.get("region"),
+                it.get("rating") if it.get("rating") not in {None, "待确认", "评价体系外"} else None,
+                it.get("price"),
+            )
+            if x
+        ]
+        warn = " ⚠️" + "；".join(it["warnings"]) if it.get("warnings") else ""
+        lines.append(f"{idx}. 《{title}》[{' · '.join(bits)}]{warn}")
+        els = " / ".join((it.get("elements") or [])[:6])
+        if els:
+            lines.append(f"   元素：{els}")
+        if it.get("plot"):
+            lines.append(f"   简介：{it['plot']}")
+    lines.append("💡 数据源：YuriPond 百合池人工精标（29 维度）。")
+    return "\n".join(lines)
+
+
 def format_work_detail(result: dict[str, Any]) -> str:
     status = result.get("status")
     if status == "not_found":
@@ -199,6 +232,29 @@ def format_work_detail(result: dict[str, Any]) -> str:
 
     if warnings:
         lines.append("⚠️ 结局/雷点预警：" + "、".join(warnings))
+
+    yp = result.get("yuripond_profile")
+    if isinstance(yp, dict):
+        yp_bits = [
+            x
+            for x in (
+                yp.get("female_ratio"),
+                yp.get("yuri_nature"),
+                "有官中" if yp.get("has_chinese") == "有" else ("无官中" if yp.get("has_chinese") == "无" else None),
+                yp.get("region"),
+                yp.get("rating"),
+                yp.get("price"),
+                yp.get("voice_info"),
+            )
+            if x
+        ]
+        if yp_bits:
+            lines.append("🪷 百合池精标：" + " · ".join(yp_bits))
+        if yp.get("controversies"):
+            lines.append("   争议设定：" + " / ".join(yp["controversies"]))
+        elif yp.get("ai_art") or yp.get("ai_voice"):
+            ai_flags = [f for f, on in (("AI绘画", yp.get("ai_art")), ("AI配音", yp.get("ai_voice"))) if on]
+            lines.append("   AI标注：" + " / ".join(ai_flags))
 
     ending = tags.get("ending") or []
     plot = tags.get("plot") or []
