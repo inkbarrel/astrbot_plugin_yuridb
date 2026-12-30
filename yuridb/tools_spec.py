@@ -349,9 +349,12 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "description": "可选：发售平台（如 Steam / Switch / itch / DLsite）。",
                 },
                 "release_status": {
-                    "type": "string",
-                    "enum": ["已发售", "完成Demo", "完成商品页"],
-                    "description": "可选：发售阶段，默认不限；只要能立刻玩的传 '已发售'。",
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["已发售", "完成Demo", "完成商品页", "初步宣传"]},
+                    "description": (
+                        "可选：发售阶段列表（传单值或数组均可）。"
+                        "只要能立刻玩的传 ['已发售']；查即将发售/Demo 传 ['完成Demo','完成商品页']。"
+                    ),
                 },
                 "rating": {
                     "type": "array",
@@ -665,7 +668,7 @@ class YuriToolDispatcher:
                     region=kwargs.get("region"),
                     category=kwargs.get("category"),
                     platform=kwargs.get("platform"),
-                    release_status=kwargs.get("release_status"),
+                    release_status=_coerce_str_list(kwargs.get("release_status")),
                     rating=_coerce_str_list(kwargs.get("rating")),
                     free_only=_coerce_bool(kwargs.get("free_only"), False),
                     voice_lang=kwargs.get("voice_lang"),

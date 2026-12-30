@@ -262,3 +262,49 @@ async def test_dispatcher_and_web_service_with_yuripond(
     assert st["yuripond"]["counts"]["games"] == 3
     dbg = await svc.debug_search({"mode": "yuripond", "region": "国产", "exclude_ai": True})
     assert [it["title"] for it in dbg["result"]["items"]] == ["国产免费纯百测试作"]
+
+
+@pytest.mark.asyncio
+async def test_release_status_list_and_far_estimate_year_sort(tmp_path: Path):
+    games = [
+        {
+            "id": "201",
+            "n": "远期画饼Demo",
+            "t": "2026-12-20",
+            "rd": "2030-12-31",
+            "st": "完成Demo",
+            "yr": "2027E",
+            "reg": "国产",
+            "cn": "有",
+            "fem": "全女",
+            "nat": "爱情",
+            "ctr": ["未标注争议"],
+        },
+        {
+            "id": "202",
+            "n": "近期定档商品页",
+            "t": "2026-12-29",
+            "rd": "2026-12-31",
+            "st": "完成商品页",
+            "yr": "2026",
+            "reg": "国产",
+            "cn": "有",
+            "fem": "全女",
+            "nat": "爱情",
+            "ctr": ["未标注争议"],
+        },
+    ]
+    db_path = tmp_path / "yp_sort.sqlite"
+    build_yuripond_sqlite(db_path, {"source": "test", "total": 2}, games)
+    mgr = YuriPondManager(db_path)
+    assert mgr.load()
+    res = mgr.run_read(
+        lambda c: filter_yuripond_games(
+            c,
+            region="国产",
+            release_status=["完成Demo", "完成商品页"],
+            sort_by="year",
+            limit=5,
+        )
+    )
+    assert [it["title"] for it in res["items"]] == ["近期定档商品页", "远期画饼Demo"]

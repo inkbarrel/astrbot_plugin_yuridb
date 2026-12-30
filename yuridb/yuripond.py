@@ -669,21 +669,33 @@ def _fts_yuripond_candidates(conn: sqlite3.Connection, query: str) -> dict[int, 
     return tiers
 
 
+def _to_str_list(val: list[str] | str | None) -> list[str]:
+    if val is None:
+        return []
+    if isinstance(val, str):
+        parts = re.split(r"[,，、]+", val)
+        return [p.strip() for p in parts if p.strip()]
+    if isinstance(val, (list, tuple, set)):
+        return [str(x).strip() for x in val if str(x or "").strip()]
+    s = str(val).strip()
+    return [s] if s else []
+
+
 def filter_yuripond_games(
     conn: sqlite3.Connection,
     *,
     query: str | None = None,
-    yuri_nature: str | None = None,
+    yuri_nature: list[str] | str | None = None,
     female_ratio: list[str] | str | None = None,
     has_chinese: bool | str | None = None,
-    region: str | None = None,
-    category: str | None = None,
-    platform: str | None = None,
-    release_status: str | None = None,
+    region: list[str] | str | None = None,
+    category: list[str] | str | None = None,
+    platform: list[str] | str | None = None,
+    release_status: list[str] | str | None = None,
     rating: list[str] | str | None = None,
     free_only: bool = False,
-    voice_lang: str | None = None,
-    voice_density: str | None = None,
+    voice_lang: list[str] | str | None = None,
+    voice_density: list[str] | str | None = None,
     tags: list[str] | None = None,
     exclude_tags: list[str] | None = None,
     match_all_tags: bool = True,
@@ -706,20 +718,18 @@ def filter_yuripond_games(
     clauses: list[str] = []
     params: list[Any] = []
 
-    if yuri_nature:
-        nat = _NAT_ALIASES.get(yuri_nature.strip().lower(), yuri_nature.strip())
-        clauses.append("g.nat = ?")
-        params.append(nat)
+    raw_nats = _to_str_list(yuri_nature)
+    if raw_nats:
+        nats = list(dict.fromkeys(_NAT_ALIASES.get(x.lower(), x) for x in raw_nats))
+        ph = ",".join("?" * len(nats))
+        clauses.append(f"g.nat IN ({ph})")
+        params.extend(nats)
 
-    if female_ratio:
-        raw_fems = [female_ratio] if isinstance(female_ratio, str) else list(female_ratio)
+    raw_fems = _to_str_list(female_ratio)
+    if raw_fems:
         expanded_fems: list[str] = []
-        for f in raw_fems:
-            s = str(f or "").strip()
-            if not s:
-                continue
-            mapped = _FEM_ALIASES.get(s.lower(), [s])
-            for m in mapped:
+        for s in raw_fems:
+            for m in _FEM_ALIASES.get(s.lower(), [s]):
                 if m not in expanded_fems:
                     expanded_fems.append(m)
         if expanded_fems:
@@ -736,31 +746,38 @@ def filter_yuripond_games(
         clauses.append("g.cn = ?")
         params.append(cn_val)
 
-    if region:
-        reg = _REG_ALIASES.get(region.strip().lower(), region.strip())
-        clauses.append("g.reg = ?")
-        params.append(reg)
+    raw_regs = _to_str_list(region)
+    if raw_regs:
+        regs = list(dict.fromkeys(_REG_ALIASES.get(x.lower(), x) for x in raw_regs))
+        ph = ",".join("?" * len(regs))
+        clauses.append(f"g.reg IN ({ph})")
+        params.extend(regs)
 
-    if release_status:
-        st_s = release_status.strip()
-        if st_s in {"已发售", "发售"}:
-            clauses.append("g.st = '已发售'")
-        elif st_s.lower() in {"demo", "试玩", "完成demo"}:
-            clauses.append("g.st = '完成Demo'")
-        else:
-            clauses.append("g.st = ?")
-            params.append(st_s)
+    raw_sts = _to_str_list(release_status)
+    if raw_sts:
+        norm_sts: list[str] = []
+        for st_s in raw_sts:
+            if st_s in {"已发售", "发售"}:
+                val = "已发售"
+            elif st_s.lower() in {"demo", "试玩", "完成demo"}:
+                val = "完成Demo"
+            elif st_s in {"商品页", "完成商品页", "商店页"}:
+                val = "完成商品页"
+            else:
+                val = st_s
+            if val not in norm_sts:
+                norm_sts.append(val)
+        ph = ",".join("?" * len(norm_sts))
+        clauses.append(f"g.st IN ({ph})")
+        params.extend(norm_sts)
 
     if free_only:
         clauses.append("g.pr = '免费'")
 
-    if rating:
-        raw_rts = [rating] if isinstance(rating, str) else list(rating)
+    raw_rts = _to_str_list(rating)
+    if raw_rts:
         expanded_rts: list[str] = []
-        for rt_in in raw_rts:
-            s = str(rt_in or "").strip()
-            if not s:
-                continue
+        for s in raw_rts:
             for m in _RATING_GROUPS.get(s, [s]):
                 if m not in expanded_rts:
                     expanded_rts.append(m)
@@ -769,27 +786,33 @@ def filter_yuripond_games(
             clauses.append(f"g.rt IN ({ph})")
             params.extend(expanded_rts)
 
-    if category:
+    raw_cats = _to_str_list(category)
+    if raw_cats:
+        ph = ",".join("?" * len(raw_cats))
         clauses.append(
-            "EXISTS (SELECT 1 FROM yp_tags t WHERE t.game_id = g.id AND t.dim = 'cat' AND lower(t.val) = lower(?))"
+            f"EXISTS (SELECT 1 FROM yp_tags t WHERE t.game_id = g.id AND t.dim = 'cat' AND lower(t.val) IN ({ph}))"
         )
-        params.append(category.strip())
+        params.extend([c.lower() for c in raw_cats])
 
-    if platform:
-        clauses.append(
-            "EXISTS (SELECT 1 FROM yp_tags t WHERE t.game_id = g.id AND t.dim = 'plt' AND lower(t.val) LIKE lower(?))"
-        )
-        params.append(f"%{platform.strip()}%")
+    raw_plts = _to_str_list(platform)
+    if raw_plts:
+        plt_or = " OR ".join("lower(t.val) LIKE lower(?)" for _ in raw_plts)
+        clauses.append(f"EXISTS (SELECT 1 FROM yp_tags t WHERE t.game_id = g.id AND t.dim = 'plt' AND ({plt_or}))")
+        params.extend([f"%{p}%" for p in raw_plts])
 
-    if voice_lang:
-        vl = _VOICE_LANG_ALIASES.get(voice_lang.strip().lower(), voice_lang.strip())
-        clauses.append("EXISTS (SELECT 1 FROM yp_tags t WHERE t.game_id = g.id AND t.dim = 'vl' AND t.val = ?)")
-        params.append(vl)
+    raw_vls = _to_str_list(voice_lang)
+    if raw_vls:
+        vls = list(dict.fromkeys(_VOICE_LANG_ALIASES.get(x.lower(), x) for x in raw_vls))
+        ph = ",".join("?" * len(vls))
+        clauses.append(f"EXISTS (SELECT 1 FROM yp_tags t WHERE t.game_id = g.id AND t.dim = 'vl' AND t.val IN ({ph}))")
+        params.extend(vls)
 
-    if voice_density:
-        vd = _VOICE_DENSITY_ALIASES.get(voice_density.strip().lower(), voice_density.strip())
-        clauses.append("EXISTS (SELECT 1 FROM yp_tags t WHERE t.game_id = g.id AND t.dim = 'vd' AND t.val = ?)")
-        params.append(vd)
+    raw_vds = _to_str_list(voice_density)
+    if raw_vds:
+        vds = list(dict.fromkeys(_VOICE_DENSITY_ALIASES.get(x.lower(), x) for x in raw_vds))
+        ph = ",".join("?" * len(vds))
+        clauses.append(f"EXISTS (SELECT 1 FROM yp_tags t WHERE t.game_id = g.id AND t.dim = 'vd' AND t.val IN ({ph}))")
+        params.extend(vds)
 
     if exclude_controversial:
         clauses.append("g.has_controversy = 0")
@@ -867,18 +890,23 @@ def filter_yuripond_games(
         tier = tier_map.get(int(row["rowid"]), 99)
         rr = int(row["rating_rank"] or 0)
         yr = int(row["year"] or 0)
+        yr_label = str(row["year_label"] or "").strip()
+        rd = str(row["release_date"] or "").strip()
         upd = str(row["updated_at"] or "")
+        upd_num = int(upd.replace("-", "")) if upd.replace("-", "").isdigit() else 0
+        # 远期估算饼（如 2027E 或占位日期 2030-12-31）排在已明确年份/近期定档作品之后
+        is_far_estimate = 1 if (yr_label.upper().endswith("E") or rd >= "2029-01-01") else 0
         st_prio = 0 if row["st"] == "已发售" else 1
         if sort_key == "year":
-            return (-yr, -rr, st_prio, str(row["id"]))
+            return (is_far_estimate, -yr, -upd_num, -rr, st_prio, str(row["id"]))
         if sort_key == "updated":
-            return (-(int(upd.replace("-", "")) if upd.replace("-", "").isdigit() else 0), -rr, str(row["id"]))
+            return (-upd_num, is_far_estimate, -rr, str(row["id"]))
         if sort_key == "relevance" and cleaned_q:
-            return (tier, -rr, st_prio, -yr, str(row["id"]))
+            return (tier, -rr, st_prio, is_far_estimate, -yr, str(row["id"]))
         # default: rating
         if cleaned_q:
-            return (tier, -rr, st_prio, -yr, str(row["id"]))
-        return (-rr, st_prio, -yr, str(row["id"]))
+            return (tier, -rr, st_prio, is_far_estimate, -yr, str(row["id"]))
+        return (-rr, st_prio, is_far_estimate, -yr, str(row["id"]))
 
     rows.sort(key=_sort_tuple)
     total = len(rows)
